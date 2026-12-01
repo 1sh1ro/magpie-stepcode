@@ -13,7 +13,7 @@ magpie plugin add github:1sh1ro/magpie-stepcode
 magpie plugin login stepcode
 ```
 
-magpie 窗口里在 Plugins 页安装后点登录即可；仓库带 `magpie-plugin` 话题，也会出现在 Plugins → Discover → Unofficial。OpenCode 在 `opencode.json` 里加 `"plugin": ["magpie-stepcode"]`（或 `github:1sh1ro/magpie-stepcode`），再 `opencode auth login`。
+magpie 窗口里在 Plugins 页安装后点登录即可；仓库带 `magpie-plugin` 话题，也会出现在 Plugins → Discover → Unofficial。OpenCode 用本地路径加载仓库根目录，或在发布到 npm 之后把包名写进 `opencode.json` 的 `"plugin"`，再 `opencode auth login`。
 
 ## 登录方式
 
