@@ -400,40 +400,62 @@ function createPlugin({
     )
   }
 
-  // detectProfileForKey picks the endpoint without asking a second question:
-  // the saved profile for this key, else an active plan, else the first site
-  // that accepts it on the pay-as-you-go endpoints.
-  async function detectProfileForKey(key) {
+  // inspectKeyProfile classifies a pasted key from read-only endpoints. It
+  // returns one profile, two choices when a campaign key and a Platform key
+  // look identical, or undefined when no site accepts it.
+  const keyProfiles = new Map()
+  async function inspectKeyProfile(key) {
+    if (keyProfiles.has(key)) return keyProfiles.get(key)
+    const remember = (result) => {
+      if (!result) return result
+      keyProfiles.set(key, result)
+      if (keyProfiles.size > 32) keyProfiles.delete(keyProfiles.keys().next().value)
+      return result
+    }
+    let lastError
     const local = localProfileForKey(key)
     if (local) {
       try {
-        if ((await probeKey(key, PROFILES[local])).ok) return local
-      } catch {
-        // fall through to the endpoint probes
-      }
-    }
-    const plans = []
-    let lastError
-    for (const profileId of ["step_plan", "step_plan_oversea"]) {
-      try {
-        const result = await probeKey(key, PROFILES[profileId])
-        if (!result.ok) continue
-        if (keyHasActivePlan(result.body)) return profileId
-        plans.push(profileId)
+        if ((await probeKey(key, PROFILES[local])).ok) return remember({ profileId: local })
       } catch (error) {
         lastError = error
       }
     }
-    for (const profileId of ["platform_cn", "platform_oversea"]) {
+    const single = []
+    for (const [plan, payg] of [
+      ["step_plan", "platform_cn"],
+      ["step_plan_oversea", "platform_oversea"],
+    ]) {
+      let planAccepted = false
       try {
-        if ((await probeKey(key, PROFILES[profileId])).ok) return profileId
+        const result = await probeKey(key, PROFILES[plan])
+        if (result.ok && keyHasActivePlan(result.body)) return remember({ profileId: plan })
+        planAccepted = result.ok
       } catch (error) {
         lastError = error
       }
+      let paygAccepted = false
+      try {
+        paygAccepted = (await probeKey(key, PROFILES[payg])).ok
+      } catch (error) {
+        lastError = error
+      }
+      if (planAccepted && paygAccepted) return remember({ choices: [plan, payg] })
+      if (planAccepted) single.push(plan)
+      if (paygAccepted) single.push(payg)
     }
-    if (plans.length) return plans[0]
+    if (single.length === 1) return remember({ profileId: single[0] })
+    if (single.length > 1) return remember({ choices: single })
     if (lastError) throw lastError
     return undefined
+  }
+
+  function profileOption(profileId) {
+    const profile = PROFILES[profileId]
+    return {
+      label: profile.plan ? `Step Plan（${SITES[profile.site].label}）` : `按量付费（${SITES[profile.site].label}）`,
+      value: profileId,
+    }
   }
 
   // readLocalCredential 读本机 StepCode 的登录；没有这个档案、文件读不出或登录
@@ -633,23 +655,47 @@ function createPlugin({
   }
 
   function apiKeyMethod() {
+    const keyPrompt = {
+      type: "password",
+      key: "key",
+      message: "StepFun API Key",
+      placeholder: "sk-…",
+      validate: (value) => (typeof value === "string" && value.trim() ? undefined : "必填"),
+    }
     return {
       type: "api",
       label: "粘贴 StepFun API Key",
-      prompts: [
-        {
-          type: "password",
-          key: "key",
-          message: "StepFun API Key",
-          placeholder: "sk-…",
-          validate: (value) => (typeof value === "string" && value.trim() ? undefined : "必填"),
-        },
-      ],
+      prompts: [keyPrompt],
+      // Magpie asks this as the answers arrive. Only the campaign-key case
+      // needs a second question; an active plan or a site that takes just one
+      // endpoint still finishes with the key alone.
+      async ask(inputs = {}) {
+        const key = String(inputs.key ?? "").trim()
+        if (!key) return keyPrompt
+        if (typeof inputs.profile === "string" && PROFILES[inputs.profile]) return null
+        const found = await inspectKeyProfile(key)
+        if (!found?.choices?.length) return null
+        return {
+          type: "select",
+          key: "profile",
+          message: "这个 key 同时可用于 Step Plan 和按量付费，请选择实际用途",
+          options: found.choices.map(profileOption),
+        }
+      },
       async authorize(inputs) {
         const key = String(inputs?.key ?? "").trim()
         if (!key) return { type: "failed", error: "API Key 必填" }
-        const profileId = await detectProfileForKey(key)
-        if (!profileId) return { type: "failed", error: "StepFun 拒绝了这把 key，请确认它是有效的 StepCode / Step Plan API Key" }
+        const found = await inspectKeyProfile(key)
+        if (!found) return { type: "failed", error: "StepFun 拒绝了这把 key，请确认它是有效的 StepCode / Step Plan API Key" }
+        const chosen = typeof inputs?.profile === "string" && PROFILES[inputs.profile] ? inputs.profile : undefined
+        if (found.choices) {
+          if (!chosen || !found.choices.includes(chosen))
+            return { type: "failed", error: "这个 key 同时可用于 Step Plan 和按量付费，请选择实际用途" }
+        } else if (chosen && chosen !== found.profileId) {
+          return { type: "failed", error: "这把 key 不属于所选的用途，请重新登录" }
+        }
+        const profileId = chosen ?? found.profileId
+        keyProfiles.delete(key)
         return success({ key }, profileId, "paste")
       },
     }

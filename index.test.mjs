@@ -343,19 +343,26 @@ describe("粘贴 API Key", () => {
   const methodOf = async (fetchImpl, auth) =>
     (await createPlugin({ homedir: "home", readFileImpl: auth === undefined ? filesIn(new Map()) : localFiles({ auth }), fetchImpl })).auth.methods[2]
 
-  test("an active plan key is detected on either site", async () => {
+  test("the method opens on the key field", async () => {
+    const method = await methodOf(async () => reply(401, {}))
+    const prompt = await method.ask({})
+    expect(prompt).toMatchObject({ type: "password", key: "key", message: "StepFun API Key" })
+  })
+
+  test("an active plan key is detected on either site without a second question", async () => {
     for (const [profile, usageUrl] of [
       ["step_plan", "https://api.stepfun.com/step_plan/v1/usage"],
       ["step_plan_oversea", "https://api.stepfun.ai/step_plan/v1/usage"],
     ]) {
       const method = await methodOf(async (url) => (url === usageUrl ? reply(200, PLAN_USAGE) : reply(401, {})))
+      expect(await method.ask({ key: "sk-plan" })).toBeNull()
       const result = await method.authorize({ key: "sk-plan" })
       expect(result.type).toBe("success")
       expect(result.metadata.profile).toBe(profile)
     }
   })
 
-  test("a Platform key is not mistaken for Step Plan when usage has no subscription", async () => {
+  test("a campaign key that looks like both asks once, then uses the choice", async () => {
     const seen = []
     const method = await methodOf(async (url) => {
       seen.push(url)
@@ -363,14 +370,28 @@ describe("粘贴 API Key", () => {
       if (url === "https://api.stepfun.com/v1/accounts") return reply(200, { object: "account", type: "prepaid", balance: 0 })
       return reply(401, {})
     })
-    const result = await method.authorize({ key: "sk-platform" })
+    const prompt = await method.ask({ key: "sk-campaign" })
+    expect(prompt).toMatchObject({ type: "select", key: "profile" })
+    expect(prompt.options.map((option) => option.value)).toEqual(["step_plan", "platform_cn"])
+    expect((await method.authorize({ key: "sk-campaign" })).type).toBe("failed")
+    const result = await method.authorize({ key: "sk-campaign", profile: "step_plan" })
     expect(result.type).toBe("success")
-    expect(result.metadata.profile).toBe("platform_cn")
+    expect(result.metadata.profile).toBe("step_plan")
     expect(seen).toEqual([
       "https://api.stepfun.com/step_plan/v1/usage",
-      "https://api.stepfun.ai/step_plan/v1/usage",
       "https://api.stepfun.com/v1/accounts",
     ])
+  })
+
+  test("a key only the pay-as-you-go endpoint accepts still asks once", async () => {
+    const method = await methodOf(async (url) => {
+      if (url === "https://api.stepfun.com/v1/accounts") return reply(200, { object: "account", type: "prepaid", balance: 0 })
+      return reply(401, {})
+    })
+    expect(await method.ask({ key: "sk-payg" })).toBeNull()
+    const result = await method.authorize({ key: "sk-payg" })
+    expect(result.type).toBe("success")
+    expect(result.metadata.profile).toBe("platform_cn")
   })
 
   test("the profile StepCode saved for the same key wins", async () => {
@@ -384,6 +405,7 @@ describe("粘贴 API Key", () => {
       },
       { step: { access: "sk-local", profile: "platform_cn" } },
     )
+    expect(await method.ask({ key: "sk-local" })).toBeNull()
     const result = await method.authorize({ key: "sk-local" })
     expect(result.type).toBe("success")
     expect(result.metadata.profile).toBe("platform_cn")
@@ -392,6 +414,7 @@ describe("粘贴 API Key", () => {
 
   test("a key no site accepts fails the sign-in", async () => {
     const method = await methodOf(async () => reply(401, { error: { message: "bad key" } }))
+    expect(await method.ask({ key: "sk-bad" })).toBeNull()
     const result = await method.authorize({ key: "sk-bad" })
     expect(result.type).toBe("failed")
   })
