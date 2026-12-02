@@ -55,6 +55,7 @@ const LOGIN_PATH = "/api/stdhttp/v1/cli-login"
 const AUTHORIZE_PATH = "/cli-login-remote"
 const CLIENT = { name: "stepcode", version: "1.0.1", platform: `${process.platform}-${process.arch}` }
 const REQUEST_TIMEOUT_MS = 15 * 1000
+const PROBE_TIMEOUT_MS = 5 * 1000
 const POLL_MIN_MS = 1000
 const POLL_MAX_MS = 60 * 1000
 // 一次登录最多等这么久，服务端给的有效期再长也按这个算。
@@ -316,8 +317,8 @@ function createPlugin({
   const failedLogins = new Map()
   const loginSignature = (login) => `${login.accessToken}\u0000${login.refreshToken}`
 
-  async function requestJson(url, init) {
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  async function requestJson(url, init, timeoutMs = REQUEST_TIMEOUT_MS) {
+    const timeout = AbortSignal.timeout(timeoutMs)
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
     const response = await fetchImpl(url, { ...init, redirect: "error", signal })
     const text = await response.text()
@@ -356,9 +357,11 @@ function createPlugin({
     const site = SITES[profile.site]
     const url = profile.plan ? `${site.planBase}/usage` : `${site.paygBase}/accounts`
     try {
-      const body = await requestJson(url, {
-        headers: { accept: "application/json", authorization: `Bearer ${key}` },
-      })
+      const body = await requestJson(
+        url,
+        { headers: { accept: "application/json", authorization: `Bearer ${key}` } },
+        PROBE_TIMEOUT_MS,
+      )
       return { ok: true, body }
     } catch (error) {
       if (error?.httpStatus === 401 || error?.httpStatus === 403) return { ok: false }
@@ -662,10 +665,19 @@ function createPlugin({
       placeholder: "sk-…",
       validate: (value) => (typeof value === "string" && value.trim() ? undefined : "必填"),
     }
+    // OpenCode reads prompts and never calls ask. It therefore asks the profile
+    // every time after the key; Magpie, which calls ask, sees this prompt only
+    // when the endpoint probes leave the use ambiguous.
+    const profilePrompt = {
+      type: "select",
+      key: "profile",
+      message: "选择站点与 key 的用途",
+      options: ["step_plan", "platform_cn", "step_plan_oversea", "platform_oversea"].map(profileOption),
+    }
     return {
       type: "api",
       label: "粘贴 StepFun API Key",
-      prompts: [keyPrompt],
+      prompts: [keyPrompt, profilePrompt],
       // Magpie asks this as the answers arrive. Only the campaign-key case
       // needs a second question; an active plan or a site that takes just one
       // endpoint still finishes with the key alone.
@@ -689,9 +701,12 @@ function createPlugin({
         if (!found) return { type: "failed", error: "StepFun 拒绝了这把 key，请确认它是有效的 StepCode / Step Plan API Key" }
         const chosen = typeof inputs?.profile === "string" && PROFILES[inputs.profile] ? inputs.profile : undefined
         if (found.choices) {
-          if (!chosen || !found.choices.includes(chosen))
+          if (!chosen || !found.choices.includes(chosen)) {
+            keyProfiles.delete(key)
             return { type: "failed", error: "这个 key 同时可用于 Step Plan 和按量付费，请选择实际用途" }
+          }
         } else if (chosen && chosen !== found.profileId) {
+          keyProfiles.delete(key)
           return { type: "failed", error: "这把 key 不属于所选的用途，请重新登录" }
         }
         const profileId = chosen ?? found.profileId

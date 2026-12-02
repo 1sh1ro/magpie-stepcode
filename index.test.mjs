@@ -264,7 +264,13 @@ describe("plugin", () => {
     expect(plugin.auth.methods.map((m) => m.type)).toEqual(["oauth", "oauth", "api"])
     expect(plugin.auth.methods[0].label).toContain("国内站")
     expect(plugin.auth.methods[1].label).toContain("国际站")
-    expect(plugin.auth.methods[2].prompts.map((p) => p.key)).toEqual(["key"])
+    expect(plugin.auth.methods[2].prompts.map((p) => p.key)).toEqual(["key", "profile"])
+    expect(plugin.auth.methods[2].prompts[1].options.map((o) => o.value)).toEqual([
+      "step_plan",
+      "platform_cn",
+      "step_plan_oversea",
+      "platform_oversea",
+    ])
   })
 
   test("the config hook adds the provider once", async () => {
@@ -380,7 +386,21 @@ describe("粘贴 API Key", () => {
     expect(seen).toEqual([
       "https://api.stepfun.com/step_plan/v1/usage",
       "https://api.stepfun.com/v1/accounts",
+      "https://api.stepfun.com/step_plan/v1/usage",
+      "https://api.stepfun.com/v1/accounts",
     ])
+  })
+
+  test("OpenCode can answer the static profile prompt for a Platform key", async () => {
+    const method = await methodOf(async (url) => {
+      if (url === "https://api.stepfun.com/step_plan/v1/usage") return reply(200, NO_PLAN_USAGE)
+      if (url === "https://api.stepfun.com/v1/accounts") return reply(200, { object: "account", type: "prepaid", balance: 0 })
+      return reply(401, {})
+    })
+    expect(method.prompts.map((prompt) => prompt.key)).toEqual(["key", "profile"])
+    const result = await method.authorize({ key: "sk-platform", profile: "platform_cn" })
+    expect(result.type).toBe("success")
+    expect(result.metadata.profile).toBe("platform_cn")
   })
 
   test("a key only the pay-as-you-go endpoint accepts still asks once", async () => {
