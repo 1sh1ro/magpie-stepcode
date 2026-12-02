@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 import { _internal } from "./index.mjs"
+import { fieldsOf } from "./opencode2.mjs"
 
 const { createPlugin, parsePlanUsage, parseCampaignGrants, readPlanWindow, rowFromCatalogEntry, knownRows, baseOf, profileOf, profileIdOf, CLIENT_HEADERS } = _internal
 
@@ -266,6 +267,18 @@ describe("plugin", () => {
     expect(plugin.auth.methods[1].label).toContain("国际站")
     expect(plugin.auth.methods[2].prompts.map((p) => p.key)).toEqual(["key", "profile"])
     expect(plugin.auth.methods[2].prompts[1].options.map((o) => o.value)).toEqual([
+      "step_plan",
+      "platform_cn",
+      "step_plan_oversea",
+      "platform_oversea",
+    ])
+  })
+
+  test("the OpenCode 2.x bridge carries both sign-in fields", async () => {
+    const plugin = await createPlugin()
+    const fields = fieldsOf(plugin.auth.methods[2].prompts)
+    expect(fields.map((field) => field.key)).toEqual(["key", "profile"])
+    expect(fields[1].options.map((option) => option.value)).toEqual([
       "step_plan",
       "platform_cn",
       "step_plan_oversea",
