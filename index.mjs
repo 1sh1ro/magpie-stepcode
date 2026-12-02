@@ -350,6 +350,92 @@ function createPlugin({
     return true
   }
 
+  // probeKey reads one site and use with the key. A 401/403 means the key
+  // belongs to another site or to the other kind of endpoint.
+  async function probeKey(key, profile) {
+    const site = SITES[profile.site]
+    const url = profile.plan ? `${site.planBase}/usage` : `${site.paygBase}/accounts`
+    try {
+      const body = await requestJson(url, {
+        headers: { accept: "application/json", authorization: `Bearer ${key}` },
+      })
+      return { ok: true, body }
+    } catch (error) {
+      if (error?.httpStatus === 401 || error?.httpStatus === 403) return { ok: false }
+      throw error
+    }
+  }
+
+  // localProfileForKey reuses the profile StepCode already saved for this exact
+  // key, so a key pasted from the machine's own login is not guessed again.
+  function localProfileForKey(key) {
+    let text
+    try {
+      text = readFileImpl(join(homedir, ".stepcode", "auth.json"))
+    } catch {
+      return undefined
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return undefined
+    }
+    const step = parsed?.step
+    if (!step || typeof step.access !== "string" || step.access.trim() !== key) return undefined
+    return typeof step.profile === "string" && PROFILES[step.profile] ? step.profile : undefined
+  }
+
+  // keyHasActivePlan separates a running plan from the 200 that a Platform key
+  // also gets from /usage: family "none" plus no_active_subscription.
+  function keyHasActivePlan(body) {
+    const plan = body?.plan && typeof body.plan === "object" ? body.plan : {}
+    const quota = body?.quota && typeof body.quota === "object" ? body.quota : {}
+    return Boolean(
+      plan.subscription ||
+        (typeof plan.family === "string" && plan.family !== "none") ||
+        quota.allowed === true ||
+        (Array.isArray(quota.windows) && quota.windows.length) ||
+        (Array.isArray(quota.credit_buckets) && quota.credit_buckets.length),
+    )
+  }
+
+  // detectProfileForKey picks the endpoint without asking a second question:
+  // the saved profile for this key, else an active plan, else the first site
+  // that accepts it on the pay-as-you-go endpoints.
+  async function detectProfileForKey(key) {
+    const local = localProfileForKey(key)
+    if (local) {
+      try {
+        if ((await probeKey(key, PROFILES[local])).ok) return local
+      } catch {
+        // fall through to the endpoint probes
+      }
+    }
+    const plans = []
+    let lastError
+    for (const profileId of ["step_plan", "step_plan_oversea"]) {
+      try {
+        const result = await probeKey(key, PROFILES[profileId])
+        if (!result.ok) continue
+        if (keyHasActivePlan(result.body)) return profileId
+        plans.push(profileId)
+      } catch (error) {
+        lastError = error
+      }
+    }
+    for (const profileId of ["platform_cn", "platform_oversea"]) {
+      try {
+        if ((await probeKey(key, PROFILES[profileId])).ok) return profileId
+      } catch (error) {
+        lastError = error
+      }
+    }
+    if (plans.length) return plans[0]
+    if (lastError) throw lastError
+    return undefined
+  }
+
   // readLocalCredential 读本机 StepCode 的登录；没有这个档案、文件读不出或登录
   // 已失效时返回 undefined，让调用方改走浏览器登录。
   async function readLocalCredential(profileId) {
@@ -552,39 +638,18 @@ function createPlugin({
       label: "粘贴 StepFun API Key",
       prompts: [
         {
-          type: "select",
-          key: "site",
-          message: "站点",
-          options: [
-            { label: "国内站（platform.stepfun.com）", value: "cn" },
-            { label: "国际站（platform.stepfun.ai）", value: "global" },
-          ],
-        },
-        {
-          type: "select",
-          key: "plan",
-          message: "Key 的类型",
-          options: [
-            { label: "Step Plan", value: "plan" },
-            { label: "按量付费", value: "payg" },
-          ],
-        },
-        {
           type: "password",
           key: "key",
           message: "StepFun API Key",
+          placeholder: "sk-…",
           validate: (value) => (typeof value === "string" && value.trim() ? undefined : "必填"),
         },
       ],
       async authorize(inputs) {
         const key = String(inputs?.key ?? "").trim()
         if (!key) return { type: "failed", error: "API Key 必填" }
-        const site = inputs?.site === "global" ? "global" : "cn"
-        const plan = inputs?.plan !== "payg"
-        const profileId = profileIdOf(site, plan)
-        if (!(await verifyKey(key, PROFILES[profileId]))) {
-          return { type: "failed", error: "StepFun 拒绝了这把 key，请确认站点、类型与 key 是否对应" }
-        }
+        const profileId = await detectProfileForKey(key)
+        if (!profileId) return { type: "failed", error: "StepFun 拒绝了这把 key，请确认它是有效的 StepCode / Step Plan API Key" }
         return success({ key }, profileId, "paste")
       },
     }
