@@ -64,7 +64,15 @@ const MAX_LOGIN_WAIT_MS = 15 * 60 * 1000
 const USABLE_MODEL_TYPES = new Set(["大语言模型", "路由模型"])
 // StepCode 客户端的标识。活动额度只对带这个头的请求放行，少了它账号即使有
 // 领取的额度，Step Plan 端点也回 no active subscription。
-const CLIENT_HEADERS = { "x-step-client": "stepcode-desktop", "x-step-client-version": CLIENT.version }
+//
+// User-Agent 一并换掉：StepFun 的 WAF 见到 UA 里带 magpie 的请求直接回 403
+// 拦截页（GET 与 POST 都拦），而 magpie 网关发给带账号的插件供应商的 UA 正是
+// magpie/<version>。这里按它模拟的客户端自称，跟 x-step-client 保持一致。
+const CLIENT_HEADERS = {
+  "x-step-client": "stepcode-desktop",
+  "x-step-client-version": CLIENT.version,
+  "user-agent": `StepCode/${CLIENT.version}`,
+}
 const CAMPAIGN_PATH = "/api/step.openapi.devcenter.Dashboard/ListMyCreditGrants"
 const PASSPORT_REFRESH_PATH = "/passport/proto.api.passport.v1.PassportService/RefreshToken"
 

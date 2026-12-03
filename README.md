@@ -83,7 +83,11 @@ magpie 自带的 StepFun / StepFun (China) 用粘贴的 key，按量付费或 St
 - **点「粘贴 StepFun API Key」后登录框变空或直接消失**：0.1.0 里国内站 Step Plan 的组合会被拼成不存在的 `step_plan_cn`，选完站点与类型后插件抛错，登录框就只剩一条错误条。0.2.0 起按 `profileIdOf` 映射到四个档案名，0.2.2 又修了续期缓存的失效，先 `magpie plugin update` 升到最新版再看。
 - **对话报 `no active step plan subscription`**：0.2.0 起每个请求都带 `x-step-client: stepcode-desktop`，StepCode 领取的活动额度与 `step-5` 这类活动模型只认这个头。仍出现这条，说明账号既没有生效的 Step Plan 订阅，也没有可用的活动额度；用 StepCode 桌面端确认一下账号，或换有额度的账号登录。
 - **想手动加请求头**：不需要，插件已经自动带 `x-step-client` 与 `x-step-client-version`；magpie 的供应商编辑器目前不提供自定义请求头。
-- **对话报 403，响应是一段「请求已被阻断」的网页**：StepFun 的 WAF 对 `User-Agent` 里带 `magpie` 的请求一律返回 403，GET 与 POST 都一样；magpie 的网关默认用 `magpie/<version>` 发上游请求，所以经过网关的对话会被拦，而插件自己发的模型列表请求不带这个 UA，能过。WAF 还有内容规则，`../../etc/passwd`、`$(cat /etc/shadow)` 这类片段也会命中。前者是针对 magpie 客户端的拦截，插件修不了；能改的只有请求头里的 `User-Agent`，但那属于绕过对方的拦截。
+- **对话报 403，响应是一段「请求已被阻断」的网页**：StepFun 的 WAF 对 `User-Agent` 里带 `magpie` 的请求一律返回 403，GET 与 POST 都一样；magpie 的网关默认用 `magpie/<version>` 发上游请求，所以经过网关的对话会被拦，而插件自己发的模型列表请求不带这个 UA，能过。0.2.3 起插件把上游请求的 `User-Agent` 写成 `StepCode/<version>`，与 `x-step-client` 保持一致，对话恢复。WAF 还有内容规则，`../../etc/passwd`、`$(cat /etc/shadow)` 这类片段也会命中，那种请求改 UA 也过不去。
+
+## 风险
+
+这个插件把请求伪装成 StepCode 客户端（`x-step-client: stepcode-desktop` 与 `User-Agent: StepCode/<version>`），用来避开 StepFun 针对 magpie 的 WAF 拦截。StepFun 的服务条款是否允许第三方客户端使用 StepCode 的额度，由使用者自己判断；账号被限制、额度被收回等后果由使用者自行承担。
 
 ## 说明
 

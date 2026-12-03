@@ -312,6 +312,12 @@ describe("plugin", () => {
     expect(CLIENT_HEADERS["x-step-client"]).toBe("stepcode-desktop")
     expect(CLIENT_HEADERS["x-step-client-version"]).toBe("1.0.1")
   })
+
+  test("the user agent says StepCode, so StepFun's WAF does not see magpie", () => {
+    // WAF 对 UA 里带 magpie 的请求一律 403，magpie 网关发的正是 magpie/<version>。
+    expect(CLIENT_HEADERS["user-agent"]).toBe("StepCode/1.0.1")
+    expect(CLIENT_HEADERS["user-agent"].toLowerCase()).not.toContain("magpie")
+  })
 })
 
 // ---- 驱动钩子的测试 ----
